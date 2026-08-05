@@ -3,8 +3,7 @@ Project 3: Battle Game
 ------------------------
 This is like Project 2, but the player and enemy are now OBJECTS that
 have hp (health), attack, and defense. When you run into the enemy on
-the map, the screen changes to a turn-based battle, like in old-school
-Final Fantasy games!
+the map, the screen changes to a turn-based battle,
 
 Controls on the map:
     Arrows or WASD to move
@@ -15,7 +14,7 @@ Controls in battle:
     R = Run away
     SPACE / ENTER = continue after a message
 
-Things for YOU to try:
+Things for you to try:
  - Fill in Enemy.move() so the enemy moves around the map.
  - Fill in Player.do_attack_animation() / do_magic_animation() and
    Enemy.do_attack_animation() to draw something cooler than the
@@ -75,12 +74,15 @@ DOWN  = 2
 LEFT  = 3
 RIGHT = 4
 
+# used in Game.battle_phase:
 # battle phases (different states that the battle screen could be in)
 PLAYER_ATTACK_ANIM = 1 # The player's attack animation is happening
 PLAYER_MAGIC_ANIM  = 2 # The player's magic animation is happening
 ENEMY_ATTACK_ANIM  = 3 # The enemy's attack animation is happening
 MENU               = 4 # We're in the memu waiting for input.
+MESSAGE            = 5
 
+# used in Game.state:
 # game states
 MAP       = 1 # traversing the map
 BATTLE    = 2 # in a battle
@@ -88,10 +90,10 @@ YOU_WIN   = 3 # you won the battle (you win screen)
 GAME_OVER = 4 # you lost the battle (game over screen)
 
 
-# =========================================================
+##########################################################################
 #  The Player -- an OBJECT that remembers its own position,
-#  facing direction, hp, attack, and defense.
-# =========================================================
+#  facing direction, hp, attack, magic, and defense.
+##########################################################################
 class Player:
     def __init__(self, x, y):
         self.x = x
@@ -100,6 +102,7 @@ class Player:
         self.hp = 30
         self.max_hp = 30
         self.attack = 2
+        self.magic = 7
         self.defense = 2
         self.has_treasure = False
 
@@ -186,9 +189,9 @@ class Player:
         pygame.draw.circle(surface, PURPLE, [ex, ey], radius, 4)
 
 
-# =========================================================
+##########################################################################
 #  The Enemy -- also an OBJECT with its own hp/attack/defense.
-# =========================================================
+##########################################################################
 class Enemy:
     def __init__(self, x, y):
         self.x = x
@@ -216,7 +219,7 @@ class Enemy:
 
     def move_to_random_spot(self):
         # Used when the player runs from a battle, so the enemy isn't
-        # just sitting right where the player will bump into it again.
+        # just sitting on top of the player.
         self.x = random.randint(BORDER_THICKNESS, WIDTH - BORDER_THICKNESS - SQUARE_SIZE)
         self.y = random.randint(BORDER_THICKNESS, HEIGHT - BORDER_THICKNESS - SQUARE_SIZE)
 
@@ -246,9 +249,30 @@ class Enemy:
         pygame.draw.circle(surface, FOREGROUND, [int(start_x), int(start_y)], 8)
 
 
-# A custom event that fires once every second, used to move the enemy.
+# A custom event that fires every 10 miniseconds.
+# This is used to handle the timer for animations and enemy movement.
 ENEMY_MOVE_EVENT = pygame.USEREVENT + 1
-pygame.time.set_timer(ENEMY_MOVE_EVENT, 1000)
+pygame.time.set_timer(ENEMY_MOVE_EVENT, 10)
+
+
+##############################################################################3
+#
+# Draw the Map
+#
+##############################################################################3
+
+def draw_map(surface, player, enemy):
+    surface.fill(BACKGROUND)
+    draw_treasure(surface)
+    enemy.draw_on_map(surface)
+    player.draw_on_map(surface)
+    draw_border(surface)
+    show_instructions(surface)
+    if player.has_treasure:
+        font = pygame.font.SysFont(None, 24)
+        label = font.render("You have the treasure! Magic unlocked.", True, FOREGROUND)
+        surface.blit(label, (20, 20))
+
 
 
 def draw_border(surface):
@@ -271,6 +295,12 @@ def show_message(surface, text):
     rect = label.get_rect(center=(WIDTH // 2, HEIGHT // 2))
     surface.blit(label, rect)
 
+
+##############################################################################3
+#
+# Draw the Battle Screen
+#
+##############################################################################3
 
 def draw_hp_bar(surface, x, y, hp, max_hp):
     bar_width = 150
@@ -304,80 +334,89 @@ def draw_battle_screen(surface, player, enemy, battle_phase, battle_message, ani
     surface.blit(font.render("Enemy", True, FOREGROUND), (ex, ey - 30))
     draw_hp_bar(surface, ex, ey - 55, enemy.hp, enemy.max_hp)
 
+    # Check which part of the battle we're in
+
+    # player's attack animation
     if battle_phase == PLAYER_ATTACK_ANIM:
         progress = animation_timer / ANIMATION_FRAMES
         player.do_attack_animation(surface, progress)
+
+    # player's magic animation
     elif battle_phase == PLAYER_MAGIC_ANIM:
         progress = animation_timer / ANIMATION_FRAMES
         player.do_magic_animation(surface, progress)
+
+    # enemy's attack animation magic animation
     elif battle_phase == ENEMY_ATTACK_ANIM:
         progress = animation_timer / ANIMATION_FRAMES
         enemy.do_attack_animation(surface, progress)
 
-    menu_font = pygame.font.SysFont(None, 32)
-    if battle_phase == MENU:
+    # default: show the player the menu
+    elif battle_phase == MENU:
+        menu_font = pygame.font.SysFont(None, 32)
         options = "A = Attack   R = Run"
         if player.has_treasure:
             options = "A = Attack   M = Magic   R = Run"
         label = menu_font.render(options, True, FOREGROUND)
         surface.blit(label, (40, HEIGHT - 60))
-    elif battle_phase == "message":
+
+    # The attack finished, tell the player to press space.
+    elif battle_phase == MESSAGE:
+        menu_font = pygame.font.SysFont(None, 32)
         label = menu_font.render(battle_message + "   (press SPACE)", True, FOREGROUND)
         surface.blit(label, (40, HEIGHT - 60))
 
-# =========================================================
-#  The Game -- holds all the state that used to live in loose global
-#  variables (whose turn it is, what's on screen, hp totals, etc.).
-#  Keeping it on an object instead of as globals means no function
-#  needs a "global" statement to change something.
-# =========================================================
+##########################################################################
+#  The Game -- holds all of the state needed to make the game run.
+#   * whose turn it is
+#   * what's on screen
+#   * player/enemy objects
+##########################################################################
 class Game:
     def __init__(self):
         self.player = Player(WIDTH // 2, HEIGHT // 2)
         self.enemy = Enemy(ENEMY_START_X, ENEMY_START_Y)
 
-        # "map", "battle", "game_over", or "you_win"
         self.state = MAP
 
-        # battle_phase can be: "menu", "player_attack_anim",
-        # "player_magic_anim", "enemy_attack_anim", or "message"
         self.battle_phase = MENU
         self.battle_message = ""
         self.animation_timer = 0
-        self.pending_damage_to_enemy = 0
-        self.pending_damage_to_player = 0
 
-        # The spot the player was standing before they bumped into the
-        # enemy. Used to send them back there if they choose to Run.
-        self.last_safe_x = self.player.x
-        self.last_safe_y = self.player.y
 
     def start_battle(self):
         self.state = BATTLE
         self.battle_phase = MENU
 
+    # specifically for timer or battle events
+    # movement isn't handled here, because we want the player
+    # to update their movement every frame while the key is pressed down.
     def handle_event(self, event):
+
+        # The timer fired, so move the enemy
         if event.type == ENEMY_MOVE_EVENT and self.state == MAP:
             self.enemy.move(self.player)
 
-        if event.type == pygame.KEYDOWN and self.state == BATTLE and self.battle_phase == MENU:
+        # Handle the player pressing 'a' 'm' or 'r' in the menu in a battle
+        #  a -> start attack animation
+        #  m -> start magic animation
+        #  r -> run away
+        elif event.type == pygame.KEYDOWN and self.state == BATTLE and self.battle_phase == MENU:
             if event.key == pygame.K_a:
                 self.battle_phase = PLAYER_ATTACK_ANIM
                 self.animation_timer = 0
-                self.pending_damage_to_enemy = calculate_damage(self.player.attack, self.enemy.defense)
             elif event.key == pygame.K_m and self.player.has_treasure:
                 self.battle_phase = PLAYER_MAGIC_ANIM
                 self.animation_timer = 0
-                self.pending_damage_to_enemy = calculate_damage(self.player.attack + 5, self.enemy.defense)
             elif event.key == pygame.K_r:
-                # Run away: go back to the map at the last safe spot, and
                 # send the enemy somewhere else so it isn't just sitting
-                # there waiting to be bumped into again.
-                self.player.x = self.last_safe_x
-                self.player.y = self.last_safe_y
+                # on top of us.
                 self.enemy.move_to_random_spot()
-                self.state = "map"
+                self.state = MAP
 
+        # We're in the battle menu, but we have the press space to continue message.
+        #   space -> return to menuA
+        # if the enemy dies, the put the victory screen.
         elif event.type == pygame.KEYDOWN and self.state == BATTLE and self.battle_phase == MESSAGE:
             if event.key == pygame.K_SPACE or event.key == pygame.K_RETURN:
                 if not self.enemy.is_alive():
@@ -393,13 +432,11 @@ class Game:
 
     def update(self):
         if self.state == MAP:
-            self._update_map()
+            self.update_map()
         elif self.state == BATTLE:
-            self._update_battle()
+            self.update_battle()
 
-    def _update_map(self):
-        self.last_safe_x = self.player.x
-        self.last_safe_y = self.player.y
+    def update_map(self):
 
         keys = pygame.key.get_pressed()
         # Moving only changes x/y. It does NOT change player.direction.
@@ -422,36 +459,43 @@ class Game:
         if self.enemy.is_alive() and self.player.get_rect().colliderect(self.enemy.get_rect()):
             self.start_battle()
 
-    def _update_battle(self):
-        if self.battle_phase == PLAYER_ATTACK_ANIM or self.battle_phase == PLAYER_MAGIC_ANIM:
+    def update_battle(self):
+        # If we're in the middle of an animation
+        if self.battle_phase in [PLAYER_ATTACK_ANIM, PLAYER_MAGIC_ANIM]:
             self.animation_timer += 1
+
+            #we just finished, so calculate the damage.
             if self.animation_timer >= ANIMATION_FRAMES:
-                self.enemy.take_damage(self.pending_damage_to_enemy)
+                damage = calculate_damage(self.player.attack, self.enemy.defense)
+                self.battle_message = f"You attack for {damage} damage!"
+
+                # we used magic, recalculate the damage
                 if self.battle_phase == PLAYER_MAGIC_ANIM:
-                    self.battle_message = "You cast magic for " + str(self.pending_damage_to_enemy) + " damage!"
-                else:
-                    self.battle_message = "You attack for " + str(self.pending_damage_to_enemy) + " damage!"
+                    self.battle_message = f"You cast magic for {damage} damage!"
+                    damage = calculate_damage(self.player.magic, self.enemy.defense)
+
+                self.enemy.take_damage(damage)
 
                 if not self.enemy.is_alive():
                     self.battle_message = "You Win!"
-                    self.battle_phase = "message"
+                    self.battle_phase = MESSAGE
                 else:
-                    self.battle_phase = "enemy_attack_anim"
+                    self.battle_phase = ENEMY_ATTACK_ANIM
                     self.animation_timer = 0
-                    self.pending_damage_to_player = calculate_damage(self.enemy.attack, self.player.defense)
 
         elif self.battle_phase == ENEMY_ATTACK_ANIM:
             self.animation_timer += 1
             if self.animation_timer >= ANIMATION_FRAMES:
-                self.player.take_damage(self.pending_damage_to_player)
-                self.battle_message = "Enemy attacks for " + str(self.pending_damage_to_player) + " damage!"
-                self.battle_phase = "message"
+                damage = calculate_damage(self.enemy.attack, self.player.defense)
+                self.player.take_damage(damage)
+                self.battle_message = f"Enemy attacks for {damage} damage!"
+                self.battle_phase = MESSAGE
                 if not self.player.is_alive():
                     self.battle_message = "Game Over!"
 
     def draw(self, surface):
         if self.state == MAP:
-            self._draw_map(surface)
+            draw_map(surface, self.player, self.enemy)
         elif self.state == BATTLE:
             draw_battle_screen(surface, self.player, self.enemy, self.battle_phase,
                                 self.battle_message, self.animation_timer)
@@ -461,18 +505,6 @@ class Game:
         elif self.state == YOU_WIN:
             surface.fill(DARK_GREEN)
             show_message(surface, "You Win!")
-
-    def _draw_map(self, surface):
-        surface.fill(BACKGROUND)
-        draw_treasure(surface)
-        self.enemy.draw_on_map(surface)
-        self.player.draw_on_map(surface)
-        draw_border(surface)
-        show_instructions(surface)
-        if self.player.has_treasure:
-            font = pygame.font.SysFont(None, 24)
-            label = font.render("You have the treasure! Magic unlocked.", True, FOREGROUND)
-            surface.blit(label, (20, 20))
 
 
 def main():
